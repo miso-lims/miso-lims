@@ -195,7 +195,7 @@ public class RunScannerClient {
           String errors = e.getErrors().stream()
               .map(error -> error.getProperty() + ": " + error.getMessage())
               .collect(Collectors.joining("; "));
-          log.error("Failed to save run due to validation errors: " + errors, e);
+          log.error("Failed to save run {} due to validation errors: {}", dto.getRunAlias(), errors, e);
           saveFailures.inc();
           badRuns.add(dto.getRunAlias());
         } catch (Exception e) {
