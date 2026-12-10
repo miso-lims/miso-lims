@@ -38,6 +38,28 @@ public class HandsOnTable extends AbstractElement {
   private static final Logger log = LoggerFactory.getLogger(HandsOnTable.class);
 
   /**
+   * Records mouse/pointer events received by the page (capture phase on window, so page handlers
+   * cannot stop them first), and resets the record. Used to diagnose clicks that have no effect
+   */
+  private static final String RECORD_MOUSE_EVENTS_SCRIPT = String.join("\n",
+      "if (!window.__itEventRecorder) {",
+      "  var recorder = window.__itEventRecorder = { counts: {}, last: [] };",
+      "  ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (type) {",
+      "    window.addEventListener(type, function (e) {",
+      "      var r = window.__itEventRecorder;",
+      "      r.counts[type] = (r.counts[type] || 0) + 1;",
+      "      var t = e.target;",
+      "      r.last.push(type + ' isTrusted=' + e.isTrusted + ' button=' + e.button + ' at ' + e.clientX + ',' + e.clientY",
+      "        + ' target=<' + (t && t.tagName ? t.tagName.toLowerCase() : String(t)) + (t && t.id ? ' id=\"' + t.id + '\"' : '')",
+      "        + ' class=\"' + (t && typeof t.className === 'string' ? t.className : '') + '\">');",
+      "      if (r.last.length > 10) r.last.shift();",
+      "    }, true);",
+      "  });",
+      "}",
+      "window.__itEventRecorder.counts = {};",
+      "window.__itEventRecorder.last = [];");
+
+  /**
    * Describes the page state relevant to selecting a cell. arguments[0] is the target cell
    */
   private static final String SELECTION_DIAGNOSTICS_SCRIPT = String.join("\n",
@@ -78,6 +100,14 @@ public class HandsOnTable extends AbstractElement {
       "lines.push('ajaxLoader: ' + (loader ? (visible(loader) ? 'visible' : 'hidden') : 'absent'));",
       "lines.push('Active element: ' + describe(document.activeElement));",
       "lines.push('document.readyState: ' + document.readyState);",
+      "var rec = window.__itEventRecorder;",
+      "if (rec) {",
+      "  lines.push('Mouse events received by page since enterText started: ' + JSON.stringify(rec.counts));",
+      "  lines.push('Last ' + rec.last.length + ' events:');",
+      "  for (var i = 0; i < rec.last.length; i++) lines.push('  ' + rec.last[i]);",
+      "} else {",
+      "  lines.push('Mouse event recorder not installed (or page reloaded since)');",
+      "}",
       "return lines.join('\\n');");
 
   private static final By columnHeadingsSelector =
@@ -142,6 +172,8 @@ public class HandsOnTable extends AbstractElement {
       throw new IllegalArgumentException("text contains non-ASCII characters");
     }
     cancelEditing();
+    recordMouseEvents();
+    int[] clicksSent = {0};
     // Re-find the cell and retry the click on each poll in case the table re-rendered and the click
     // was lost
     try {
@@ -153,10 +185,11 @@ public class HandsOnTable extends AbstractElement {
               return true;
             }
             cell.click();
+            clicksSent[0]++;
             return isCurrent(getCell(columnHeading, rowNum));
           });
     } catch (TimeoutException e) {
-      String diagnostics = getSelectionDiagnostics(columnHeading, rowNum);
+      String diagnostics = getSelectionDiagnostics(columnHeading, rowNum, clicksSent[0]);
       log.error(diagnostics);
       throw new TimeoutException(diagnostics, e);
     }
@@ -179,13 +212,25 @@ public class HandsOnTable extends AbstractElement {
   }
 
   /**
+   * Installs (if needed) and resets the page's mouse event recorder. Never fails the test
+   */
+  private void recordMouseEvents() {
+    try {
+      ((JavascriptExecutor) getDriver()).executeScript(RECORD_MOUSE_EVENTS_SCRIPT);
+    } catch (RuntimeException e) {
+      log.warn("Failed to install mouse event recorder", e);
+    }
+  }
+
+  /**
    * Collects page state to explain why a cell could not be selected. Each part is collected
    * separately, and failures are reported in place, so that diagnostics never hide the original
    * error
    */
-  private String getSelectionDiagnostics(String columnHeading, int rowNum) {
+  private String getSelectionDiagnostics(String columnHeading, int rowNum, int clicksSent) {
     StringBuilder sb = new StringBuilder();
     sb.append("Failed to select cell in column '").append(columnHeading).append("', row ").append(rowNum);
+    sb.append("\nClicks sent by WebDriver: ").append(clicksSent);
     try {
       List<WebElement> masterRows = hotContainer.findElements(inputRowsSelector);
       List<WebElement> lockedRows = hotContainer.findElements(lockedRowsSelector);
