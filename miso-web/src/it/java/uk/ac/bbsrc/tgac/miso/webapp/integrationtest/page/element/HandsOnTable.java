@@ -10,12 +10,14 @@ import java.util.stream.Collectors;
 
 import org.openqa.selenium.By;
 import org.openqa.selenium.Keys;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.interactions.Action;
 import org.openqa.selenium.interactions.Actions;
 import org.openqa.selenium.support.FindBy;
 import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.ui.WebDriverWait;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.collect.Lists;
@@ -38,8 +40,6 @@ public class HandsOnTable extends AbstractElement {
       By.cssSelector("div.handsontableInputHolder:not([style*='z-index: -1']) > textarea");
   private static final By dropdownOptionRowsSelector = By.cssSelector("div.ht_master table.htCore > tbody > tr");
   private final List<String> columnHeadings;
-  private final List<WebElement> inputRows;
-  private final List<WebElement> lockedRows;
 
 
   @FindBy(id = "hotContainer")
@@ -57,8 +57,6 @@ public class HandsOnTable extends AbstractElement {
     this.columnHeadings = hotContainer.findElements(columnHeadingsSelector).stream()
         .map(element -> element.getAttribute("textContent").trim().replace("*", ""))
         .collect(Collectors.toList());
-    this.inputRows = hotContainer.findElements(inputRowsSelector);
-    this.lockedRows = hotContainer.findElements(lockedRowsSelector);
   }
 
   public List<String> getColumnHeadings() {
@@ -66,7 +64,7 @@ public class HandsOnTable extends AbstractElement {
   }
 
   public int getRowCount() {
-    return inputRows.size();
+    return hotContainer.findElements(inputRowsSelector).size();
   }
 
   public String getText(String columnHeading, int rowNum) {
@@ -91,12 +89,19 @@ public class HandsOnTable extends AbstractElement {
     if (!text.equals(cleanAscii(text))) {
       throw new IllegalArgumentException("text contains non-ASCII characters");
     }
-    WebElement cell = getCell(columnHeading, rowNum);
     cancelEditing();
-    if (!cell.getAttribute("class").contains("current")) {
-      cell.click();
-      waitUntil((driver) -> getCell(columnHeading, rowNum).getAttribute("class").contains("current"));
-    }
+    // Re-find the cell and retry the click on each poll in case the table re-rendered and the click
+    // was lost
+    new WebDriverWait(getDriver(), 10)
+        .ignoring(StaleElementReferenceException.class)
+        .until((driver) -> {
+          WebElement cell = getCell(columnHeading, rowNum);
+          if (isCurrent(cell)) {
+            return true;
+          }
+          cell.click();
+          return isCurrent(getCell(columnHeading, rowNum));
+        });
     WebElement cellEditor = findElementIfExists(activeCellEditorSelector);
     if (cellEditor == null) {
       new Actions(getDriver()).sendKeys(Keys.ENTER).build().perform();
@@ -109,6 +114,10 @@ public class HandsOnTable extends AbstractElement {
     waitUntil(attributeToBe(activeCellEditorSelector, "value", text));
     cellEditor.sendKeys(Keys.ENTER);
     waitUntil(invisibilityOf(cellEditor));
+  }
+
+  private static boolean isCurrent(WebElement cell) {
+    return cell.getAttribute("class").contains("current");
   }
 
   public void clearField(String columnHeading, int rowNum) {
@@ -235,6 +244,7 @@ public class HandsOnTable extends AbstractElement {
     if (colNum == -1) {
       throw new IllegalArgumentException("Column " + columnHeading + " doesn't exist");
     }
+    List<WebElement> lockedRows = hotContainer.findElements(lockedRowsSelector);
     if (!lockedRows.isEmpty()) {
       WebElement lockedRow = lockedRows.get(rowNum);
       List<WebElement> lockedCells = lockedRow.findElements(inputCellSelector);
@@ -242,7 +252,7 @@ public class HandsOnTable extends AbstractElement {
         return lockedCells.get(colNum);
       }
     }
-    WebElement row = inputRows.get(rowNum);
+    WebElement row = hotContainer.findElements(inputRowsSelector).get(rowNum);
     List<WebElement> cells = row.findElements(inputCellSelector);
     return cells.get(colNum);
   }

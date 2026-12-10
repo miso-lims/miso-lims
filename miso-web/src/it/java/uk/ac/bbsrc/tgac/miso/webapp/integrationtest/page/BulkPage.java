@@ -27,6 +27,7 @@ public abstract class BulkPage extends HeaderFooterPage {
   private static final By DIALOG_OK = By.id("ok");
 
   private static final String ACTION_SORT = "Sort";
+  private static final long SAVE_TIMEOUT_SECONDS = 30;
 
   @FindBy(id = "ajaxLoader")
   private WebElement ajaxLoader;
@@ -67,6 +68,9 @@ public abstract class BulkPage extends HeaderFooterPage {
         waitUntil(invisibilityOf(okButton));
       }
     }
+    // Wait for a definite outcome. The loader alone is not enough, as it is also hidden if the save
+    // never started
+    waitUntil(or(visibilityOf(successMessage), visibilityOf(errors)), SAVE_TIMEOUT_SECONDS);
     waitUntil(invisibilityOf(ajaxLoader));
     if (successMessage.isDisplayed()) {
       refreshElements();
