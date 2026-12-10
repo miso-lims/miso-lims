@@ -9,12 +9,16 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.Keys;
 import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.interactions.Action;
 import org.openqa.selenium.interactions.Actions;
+import org.openqa.selenium.logging.LogEntry;
+import org.openqa.selenium.logging.LogType;
 import org.openqa.selenium.support.FindBy;
 import org.openqa.selenium.support.PageFactory;
 import org.openqa.selenium.support.ui.WebDriverWait;
@@ -24,9 +28,57 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import uk.ac.bbsrc.tgac.miso.core.util.LimsUtils;
 
 public class HandsOnTable extends AbstractElement {
+
+  private static final Logger log = LoggerFactory.getLogger(HandsOnTable.class);
+
+  /**
+   * Describes the page state relevant to selecting a cell. arguments[0] is the target cell
+   */
+  private static final String SELECTION_DIAGNOSTICS_SCRIPT = String.join("\n",
+      "var cell = arguments[0];",
+      "function describe(el) {",
+      "  if (!el) return 'null';",
+      "  var container = el.closest ? el.closest('.ht_master, .ht_clone_left, .ht_clone_top, .ht_clone_top_left_corner') : null;",
+      "  return '<' + el.tagName.toLowerCase() + (el.id ? ' id=\"' + el.id + '\"' : '')",
+      "    + ' class=\"' + (typeof el.className === 'string' ? el.className : '') + '\">'",
+      "    + ' text=\"' + (el.textContent || '').trim().substring(0, 40) + '\"'",
+      "    + ' in ' + (container ? container.className.split(' ')[0] : 'no HOT container');",
+      "}",
+      "var lines = [];",
+      "lines.push('Target cell: ' + describe(cell));",
+      "var rect = cell.getBoundingClientRect();",
+      "lines.push('Target cell rect: x=' + rect.left + ' y=' + rect.top + ' w=' + rect.width + ' h=' + rect.height",
+      "  + ' (viewport ' + window.innerWidth + 'x' + window.innerHeight + ')');",
+      "var hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);",
+      "lines.push('Element at cell centre: ' + describe(hit)",
+      "  + (hit === cell ? ' [is target]' : cell.contains(hit) ? ' [inside target]' : ' [NOT target]'));",
+      "var current = document.querySelectorAll('#hotContainer td.current');",
+      "lines.push('Cells with class current: ' + current.length);",
+      "for (var i = 0; i < current.length; i++) lines.push('  ' + describe(current[i]));",
+      "var visible = function (el) { return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); };",
+      "var dialogs = document.querySelectorAll('.ui-dialog');",
+      "for (var i = 0; i < dialogs.length; i++) {",
+      "  if (visible(dialogs[i])) {",
+      "    var title = dialogs[i].querySelector('.ui-dialog-title');",
+      "    lines.push('Visible dialog: \"' + (title ? title.textContent : '') + '\" '",
+      "      + (dialogs[i].textContent || '').trim().replace(/\\s+/g, ' ').substring(0, 100));",
+      "  }",
+      "}",
+      "var overlays = document.querySelectorAll('.ui-widget-overlay');",
+      "var visibleOverlays = 0;",
+      "for (var i = 0; i < overlays.length; i++) if (visible(overlays[i])) visibleOverlays++;",
+      "lines.push('Visible modal overlays: ' + visibleOverlays);",
+      "var loader = document.getElementById('ajaxLoader');",
+      "lines.push('ajaxLoader: ' + (loader ? (visible(loader) ? 'visible' : 'hidden') : 'absent'));",
+      "lines.push('Active element: ' + describe(document.activeElement));",
+      "lines.push('document.readyState: ' + document.readyState);",
+      "return lines.join('\\n');");
 
   private static final By columnHeadingsSelector =
       By.cssSelector("div.ht_master table.htCore span.colHeader:not(.cornerHeader)");
@@ -92,16 +144,22 @@ public class HandsOnTable extends AbstractElement {
     cancelEditing();
     // Re-find the cell and retry the click on each poll in case the table re-rendered and the click
     // was lost
-    new WebDriverWait(getDriver(), 10)
-        .ignoring(StaleElementReferenceException.class)
-        .until((driver) -> {
-          WebElement cell = getCell(columnHeading, rowNum);
-          if (isCurrent(cell)) {
-            return true;
-          }
-          cell.click();
-          return isCurrent(getCell(columnHeading, rowNum));
-        });
+    try {
+      new WebDriverWait(getDriver(), 10)
+          .ignoring(StaleElementReferenceException.class)
+          .until((driver) -> {
+            WebElement cell = getCell(columnHeading, rowNum);
+            if (isCurrent(cell)) {
+              return true;
+            }
+            cell.click();
+            return isCurrent(getCell(columnHeading, rowNum));
+          });
+    } catch (TimeoutException e) {
+      String diagnostics = getSelectionDiagnostics(columnHeading, rowNum);
+      log.error(diagnostics);
+      throw new TimeoutException(diagnostics, e);
+    }
     WebElement cellEditor = findElementIfExists(activeCellEditorSelector);
     if (cellEditor == null) {
       new Actions(getDriver()).sendKeys(Keys.ENTER).build().perform();
@@ -118,6 +176,47 @@ public class HandsOnTable extends AbstractElement {
 
   private static boolean isCurrent(WebElement cell) {
     return cell.getAttribute("class").contains("current");
+  }
+
+  /**
+   * Collects page state to explain why a cell could not be selected. Each part is collected
+   * separately, and failures are reported in place, so that diagnostics never hide the original
+   * error
+   */
+  private String getSelectionDiagnostics(String columnHeading, int rowNum) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("Failed to select cell in column '").append(columnHeading).append("', row ").append(rowNum);
+    try {
+      List<WebElement> masterRows = hotContainer.findElements(inputRowsSelector);
+      List<WebElement> lockedRows = hotContainer.findElements(lockedRowsSelector);
+      sb.append("\nColumn index: ").append(columnHeadings.indexOf(columnHeading))
+          .append(" of ").append(columnHeadings.size()).append(" headings read when the table was created");
+      sb.append("\nRows rendered: master=").append(masterRows.size()).append(", locked=").append(lockedRows.size());
+      if (rowNum < masterRows.size()) {
+        sb.append("\nCells in master row: ").append(masterRows.get(rowNum).findElements(inputCellSelector).size());
+      }
+      if (rowNum < lockedRows.size()) {
+        sb.append("\nCells in locked row: ").append(lockedRows.get(rowNum).findElements(inputCellSelector).size());
+      }
+    } catch (RuntimeException e) {
+      sb.append("\nFailed to count rows/cells: ").append(e);
+    }
+    try {
+      WebElement cell = getCell(columnHeading, rowNum);
+      sb.append("\n").append(((JavascriptExecutor) getDriver()).executeScript(SELECTION_DIAGNOSTICS_SCRIPT, cell));
+    } catch (RuntimeException e) {
+      sb.append("\nFailed to collect page state: ").append(e);
+    }
+    try {
+      List<LogEntry> entries = getDriver().manage().logs().get(LogType.BROWSER).getAll();
+      sb.append("\nBrowser console (").append(entries.size()).append(" entries):");
+      for (LogEntry entry : entries) {
+        sb.append("\n  ").append(entry);
+      }
+    } catch (RuntimeException e) {
+      sb.append("\nFailed to read browser console: ").append(e);
+    }
+    return sb.toString();
   }
 
   public void clearField(String columnHeading, int rowNum) {
