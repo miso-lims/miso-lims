@@ -22,6 +22,7 @@ import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.saml2.core.Saml2X509Credential;
+import org.springframework.security.saml2.core.Saml2X509Credential.Saml2X509CredentialType;
 import org.springframework.security.saml2.provider.service.authentication.OpenSaml5AuthenticationProvider;
 import org.springframework.security.saml2.provider.service.authentication.OpenSaml5AuthenticationProvider.ResponseAuthenticationConverter;
 import org.springframework.security.saml2.provider.service.authentication.Saml2AssertionAuthentication;
@@ -77,7 +78,9 @@ public class SamlSecurityConfig {
       DefaultResourceLoader resourceLoader = new DefaultResourceLoader();
       Resource privateKey = resourceLoader.getResource(normalizeResourceLocation(privateKeyLocation));
       Resource certificate = resourceLoader.getResource(normalizeResourceLocation(certificateLocation));
-      builder.signingX509Credentials(c -> c.add(loadSigningCredential(privateKey, certificate)));
+      Saml2X509Credential credential = loadSpCredential(privateKey, certificate);
+      builder.signingX509Credentials(c -> c.add(credential))
+          .decryptionX509Credentials(c -> c.add(credential));
     } else {
       builder.authnRequestsSigned(false)
           .assertingPartyMetadata(party -> party.wantAuthnRequestsSigned(false));
@@ -210,14 +213,15 @@ public class SamlSecurityConfig {
     return false;
   }
 
-  private static Saml2X509Credential loadSigningCredential(Resource key, Resource cert) {
+  private static Saml2X509Credential loadSpCredential(Resource key, Resource cert) {
     try (InputStream keyStream = key.getInputStream(); InputStream certStream = cert.getInputStream()) {
       RSAPrivateKey privateKey = RsaKeyConverters.pkcs8().convert(keyStream);
       X509Certificate certificate =
           (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(certStream);
-      return Saml2X509Credential.signing(privateKey, certificate);
+      return new Saml2X509Credential(privateKey, certificate,
+          Saml2X509CredentialType.SIGNING, Saml2X509CredentialType.DECRYPTION);
     } catch (Exception e) {
-      throw new IllegalStateException("Failed to load SAML signing credential", e);
+      throw new IllegalStateException("Failed to load SAML SP credential", e);
     }
   }
 
