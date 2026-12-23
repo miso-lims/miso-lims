@@ -10,6 +10,8 @@
   </c:if>
 </h1>
 
+<div id="warnings"></div>
+
 <form:form id="assayForm" data-parsley-validate="" autocomplete="off" acceptCharset="utf-8"></form:form>
 
 <br>
@@ -37,6 +39,7 @@
       assayId: assay.id,
       libraryQualificationMethods: ${libraryQualificationMethods}
     };
+    Warning.generateHeaderWarnings('warnings', WarningTarget.assay, assay);
     var form = FormUtils.createForm('assayForm', config.pageMode === 'view' ? null : 'save', assay, 'assay', config);
     if (config.isAdmin && config.pageMode === 'view') {
       $('#save').text('Edit').click(function() {
