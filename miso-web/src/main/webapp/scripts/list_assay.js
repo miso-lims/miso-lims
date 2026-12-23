@@ -76,14 +76,16 @@ ListTarget.assay = (function ($) {
     },
     createColumns: function (config, projectId) {
       return [
-        ListUtils.labelHyperlinkColumn(
-          "Alias",
-          Urls.ui.assays.edit,
-          Utils.array.getId,
-          "alias",
-          1,
-          true
-        ),
+        {
+          sTitle: "Alias",
+          mData: "alias",
+          include: true,
+          iSortPriority: 1,
+          mRender: Warning.tableWarningRenderer(WarningTarget.assay, function (assay) {
+            return Urls.ui.assays.edit(assay.id);
+          }),
+          sClass: "nowrap",
+        },
         {
           sTitle: "Version",
           mData: "version",
