@@ -7,7 +7,7 @@ ListTarget.assay = (function ($) {
       return Urls.external.userManual("requisitions", "assays");
     },
     createUrl: function (config, projectId) {
-      throw new Error("Must be provided statically");
+      return Urls.rest.assays.categoryDatatable(config.category);
     },
     getQueryUrl: null,
     showNewOptionSop: true,
@@ -93,6 +93,15 @@ ListTarget.assay = (function ($) {
           mData: "archived",
           mRender: ListUtils.render.archived,
         },
+      ];
+    },
+    searchTermSelector: function (searchTerms) {
+      return [
+        searchTerms["id"],
+        searchTerms["entered"],
+        searchTerms["changed"],
+        searchTerms["creator"],
+        searchTerms["changedby"],
       ];
     },
   };

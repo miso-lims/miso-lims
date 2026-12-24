@@ -1,6 +1,7 @@
 package uk.ac.bbsrc.tgac.miso.webapp.controller.view;
 
 import java.io.IOException;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,7 +13,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.ModelAndView;
 
+import com.eaglegenomics.simlims.core.User;
+
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import uk.ac.bbsrc.tgac.miso.core.data.impl.Assay;
 import uk.ac.bbsrc.tgac.miso.core.data.impl.AssayMetric;
 import uk.ac.bbsrc.tgac.miso.core.data.impl.AssayTest;
@@ -21,10 +25,9 @@ import uk.ac.bbsrc.tgac.miso.core.service.AssayService;
 import uk.ac.bbsrc.tgac.miso.dto.AssayDto;
 import uk.ac.bbsrc.tgac.miso.webapp.controller.component.ClientErrorException;
 import uk.ac.bbsrc.tgac.miso.webapp.controller.component.NotFoundException;
-import uk.ac.bbsrc.tgac.miso.webapp.util.ListItemsPage;
-import uk.ac.bbsrc.tgac.miso.webapp.util.ListItemsPageWithAuthorization;
 import uk.ac.bbsrc.tgac.miso.webapp.util.MisoWebUtils;
 import uk.ac.bbsrc.tgac.miso.webapp.util.PageMode;
+import uk.ac.bbsrc.tgac.miso.webapp.util.TabbedListItemsPage;
 
 @Controller
 @RequestMapping("/assay")
@@ -40,9 +43,18 @@ public class AssayController {
   @GetMapping("/list")
   public ModelAndView list(ModelMap model) throws IOException {
     model.put("title", "Assays");
-    Stream<AssayDto> dtos = assayService.list().stream().map(AssayDto::from);
-    ListItemsPage listPage = new ListItemsPageWithAuthorization("assay", authorizationManager, mapper);
-    return listPage.list(model, dtos);
+
+    TabbedListItemsPage page = new TabbedListItemsPage("assay", "category", Stream.of("Active", "Archived"),
+        Function.identity(), String::toLowerCase, mapper) {
+      @Override
+      protected void writeConfiguration(JsonMapper mapper, ObjectNode config) throws IOException {
+        User user = authorizationManager.getCurrentUser();
+        config.put("isAdmin", user.isAdmin());
+        config.put("isInternal", user.isInternal());
+      }
+    };
+
+    return page.list(model);
   }
 
   @GetMapping("/new")

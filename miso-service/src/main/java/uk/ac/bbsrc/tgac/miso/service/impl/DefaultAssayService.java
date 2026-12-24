@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ import uk.ac.bbsrc.tgac.miso.core.service.exception.ValidationError;
 import uk.ac.bbsrc.tgac.miso.core.service.exception.ValidationException;
 import uk.ac.bbsrc.tgac.miso.core.service.exception.ValidationResult;
 import uk.ac.bbsrc.tgac.miso.core.store.DeletionStore;
+import uk.ac.bbsrc.tgac.miso.core.util.PaginationFilter;
 import uk.ac.bbsrc.tgac.miso.core.util.Pluralizer;
 import uk.ac.bbsrc.tgac.miso.persistence.AssayDao;
 import uk.ac.bbsrc.tgac.miso.persistence.HibernateUtilDao;
@@ -184,6 +186,17 @@ public class DefaultAssayService extends AbstractSaveService<Assay> implements A
       result.addError(ValidationError.forDeletionUsage(object, usage, Pluralizer.requisitions(usage)));
     }
     return result;
+  }
+
+  @Override
+  public long count(Consumer<String> errorHandler, PaginationFilter... filter) throws IOException {
+    return assayDao.count(errorHandler, filter);
+  }
+
+  @Override
+  public List<Assay> list(Consumer<String> errorHandler, int offset, int limit, boolean sortDir, String sortCol,
+      PaginationFilter... filter) throws IOException {
+    return assayDao.list(errorHandler, offset, limit, sortDir, sortCol, filter);
   }
 
 }
