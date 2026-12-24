@@ -96,6 +96,7 @@ Urls = (function () {
   rest.assays = {
     create: assayRestBase,
     update: idUrlFunction(assayRestBase),
+    categoryDatatable: idUrlFunction(assayRestBase + "/dt"),
   };
 
   // Assay Tests

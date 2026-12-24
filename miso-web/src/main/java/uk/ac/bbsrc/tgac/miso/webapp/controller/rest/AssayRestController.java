@@ -6,6 +6,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -14,10 +15,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
+import jakarta.servlet.http.HttpServletRequest;
+import uk.ac.bbsrc.tgac.miso.core.data.impl.Assay;
 import uk.ac.bbsrc.tgac.miso.core.service.AssayService;
+import uk.ac.bbsrc.tgac.miso.core.util.PaginatedDataSource;
+import uk.ac.bbsrc.tgac.miso.core.util.PaginationFilter;
 import uk.ac.bbsrc.tgac.miso.dto.AssayDto;
-import uk.ac.bbsrc.tgac.miso.webapp.controller.ConstantsController;
+import uk.ac.bbsrc.tgac.miso.dto.DataTablesResponseDto;
 import uk.ac.bbsrc.tgac.miso.webapp.controller.AbstractRestController;
+import uk.ac.bbsrc.tgac.miso.webapp.controller.ConstantsController;
+import uk.ac.bbsrc.tgac.miso.webapp.controller.component.AdvancedSearchParser;
 
 @Controller
 @RequestMapping("/rest/assays")
@@ -29,6 +36,20 @@ public class AssayRestController extends AbstractRestController {
   private AssayService assayService;
   @Autowired
   private ConstantsController constantsController;
+  @Autowired
+  private AdvancedSearchParser advancedSearchParser;
+
+  private final JQueryDataTableBackend<Assay, AssayDto> jQueryBackend = new JQueryDataTableBackend<Assay, AssayDto>() {
+    @Override
+    protected AssayDto asDto(Assay model) {
+      return AssayDto.from(model);
+    }
+
+    @Override
+    protected PaginatedDataSource<Assay> getSource() throws IOException {
+      return assayService;
+    }
+  };
 
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
@@ -51,6 +72,18 @@ public class AssayRestController extends AbstractRestController {
   public void bulkDelete(@RequestBody(required = true) List<Long> ids) throws IOException {
     RestUtils.bulkDelete(TYPE_LABEL, ids, assayService);
     constantsController.refreshConstants();
+  }
+
+  @GetMapping("/dt/active")
+  public @ResponseBody DataTablesResponseDto<AssayDto> dataTableForActive(HttpServletRequest request)
+      throws IOException {
+    return jQueryBackend.get(request, advancedSearchParser, PaginationFilter.archived(false));
+  }
+
+  @GetMapping("/dt/archived")
+  public @ResponseBody DataTablesResponseDto<AssayDto> dataTableForArchived(HttpServletRequest request)
+      throws IOException {
+    return jQueryBackend.get(request, advancedSearchParser, PaginationFilter.archived(true));
   }
 
 }
